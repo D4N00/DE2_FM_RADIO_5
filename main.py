@@ -1,3 +1,4 @@
+import json
 import time
 from array import array
 
@@ -58,6 +59,7 @@ TEST1 = 0x07
 STATUSRSSI = 0x0A
 READCHAN = 0x0B
 RDSB = 0x0D
+RDSC = 0x0E
 RDSD = 0x0F
 
 
@@ -375,14 +377,73 @@ def rssi_bars(rssi):
 ps_chars = bytearray(b"        ")
 ps_segments = 0  # bit n = segment n received
 ps_name = ""
+rt_chars = bytearray(b" " * 64)  # radiotext (group 2), up to 64 characters
+rt_ab = -1  # text A/B flag: when it flips, the station sends a new text
+pty = 0  # programme type (index into PTY_NAMES)
+ct = ""  # clock time from group 4A, "HH:MM" local time
+rds_version = 0  # incremented on every change, the RDS INFO screen redraws on it
+
+# RDS (Europe) programme type names
+PTY_NAMES = (
+    "---", "NEWS", "AFFAIRS", "INFO", "SPORT", "EDUCATE", "DRAMA", "CULTURE",
+    "SCIENCE", "VARIED", "POP", "ROCK", "EASY", "LIGHT", "CLASSICS", "OTHER M",
+    "WEATHER", "FINANCE", "CHILDREN", "SOCIAL", "RELIGION", "PHONE IN", "TRAVEL",
+    "LEISURE", "JAZZ", "COUNTRY", "NATION M", "OLDIES", "FOLK M", "DOCUMENT",
+    "TEST", "ALARM",
+)
 
 
 def rds_reset():
-    """Call after retuning: the old station name is no longer valid."""
-    global ps_segments, ps_name
+    """Call after retuning: the old station data is no longer valid."""
+    global ps_segments, ps_name, rt_ab, pty, ct, rds_version
     ps_chars[:] = b"        "
     ps_segments = 0
     ps_name = ""
+    rt_chars[:] = b" " * 64
+    rt_ab = -1
+    pty = 0
+    ct = ""
+    rds_version += 1
+
+
+def rt_text():
+    """Radiotext as a string, cut at the 0x0D end marker."""
+    end = rt_chars.find(b"\r")
+    raw = rt_chars if end < 0 else rt_chars[:end]
+    return "".join(chr(c) if 32 <= c < 127 else " " for c in raw).strip()
+
+
+def rds_other(b, c, d):
+    """Decodes PTY, radiotext (group 2) and clock time (group 4A)."""
+    global pty, rt_ab, ct, rds_version
+    group = b >> 12
+    version_b = b & (1 << 11)
+    if (b >> 5) & 0x1F != pty:
+        pty = (b >> 5) & 0x1F
+        rds_version += 1
+    if group == 2:
+        ab = (b >> 4) & 1
+        if ab != rt_ab:
+            rt_ab = ab
+            rt_chars[:] = b" " * 64
+        seg = b & 0x0F
+        if version_b:  # 2B: 2 characters per group in block D
+            rt_chars[seg * 2] = d >> 8
+            rt_chars[seg * 2 + 1] = d & 0xFF
+        else:  # 2A: 4 characters per group in blocks C and D
+            rt_chars[seg * 4] = c >> 8
+            rt_chars[seg * 4 + 1] = c & 0xFF
+            rt_chars[seg * 4 + 2] = d >> 8
+            rt_chars[seg * 4 + 3] = d & 0xFF
+        rds_version += 1
+    elif group == 4 and not version_b:
+        utc = (((c & 1) << 4) | (d >> 12)) * 60 + ((d >> 6) & 0x3F)
+        offset = (d & 0x1F) * 30  # local offset in half hours
+        local = (utc - offset if d & 0x20 else utc + offset) % 1440
+        new = f"{local // 60:02d}:{local % 60:02d}"
+        if new != ct:
+            ct = new
+            rds_version += 1
 
 
 def rds_update(i2c):
@@ -392,10 +453,11 @@ def rds_update(i2c):
     if not regs[STATUSRSSI] & (1 << 15):  # bit 15 = RDSR, new group ready
         return False
     b = regs[RDSB]
+    d = regs[RDSD]
     if b >> 12 != 0:  # not group 0 -> not the station name
+        rds_other(b, regs[RDSC], d)
         return False
     seg = b & 0b11
-    d = regs[RDSD]
     ps_chars[seg * 2] = d >> 8
     ps_chars[seg * 2 + 1] = d & 0xFF
     ps_segments |= 1 << seg
@@ -405,6 +467,8 @@ def rds_update(i2c):
     if name == ps_name:
         return False
     ps_name = name
+    global rds_version
+    rds_version += 1
     return True
 
 
@@ -436,12 +500,14 @@ def drawMainScreen(
     rssi: int = 0,
     rds: str = "",
     muted: bool = False,
+    preset: str = "",
 ):
 
     oled.fill(0)
     # preset_bg
-    oled.fill_rect(0, 0, 15, 9, 1)
-    u8text.text(oled, font_5x7, 2, 7, "P3", 2)
+    if preset:
+        oled.fill_rect(0, 0, u8text.width(font_5x7, preset) + 4, 9, 1)
+        u8text.text(oled, font_5x7, 2, 7, preset, 2)
     # stereo
     u8text.text(oled, font_5x7, 19, 7, "STEREO")
 
@@ -524,14 +590,16 @@ MENU_ITEMS = (
     "PREDVOLBY",
     "ULOZIT PREDVOLBU",
     "AUTO HLEDANI",
+    "NALEZENE STANICE",
     "RDS INFO",
-    "NASTAVENI",
     "ZPET",
 )
 MENU_VISIBLE = 5
 
 
-def drawScanScreen(oled: SH1106, frame: int = 0, freq: float = 87.5, count: int = 0):
+def drawScanScreen(
+    oled: SH1106, frame: int = 0, freq: float = 87.5, count: int = 0, name: str = ""
+):
 
     oled.fill(0)
     # header_bg
@@ -545,8 +613,9 @@ def drawScanScreen(oled: SH1106, frame: int = 0, freq: float = 87.5, count: int 
         y = 26 if i == frame % 3 else 30
         oled.ellipse(52 + i * 12, y, 3, 3, 1)
 
-    # freq
-    u8text.text(oled, font_5x7, 44, 47, f"{freq:.1f} MHz")
+    # freq + station name (if the station sends RDS)
+    s = f"{freq:.1f} MHz {name}".strip()
+    u8text.text(oled, font_5x7, (128 - u8text.width(font_5x7, s)) // 2, 47, s)
 
     # count
     u8text.text(oled, font_5x7, 34, 59, f"NALEZENO: {count}")
@@ -555,7 +624,7 @@ def drawScanScreen(oled: SH1106, frame: int = 0, freq: float = 87.5, count: int 
 
 
 def scan_stations(i2c, oled, int_pin=None):
-    """Seeks through the whole band from 87.5 MHz up, returns the found frequencies.
+    """Seeks through the whole band from 87.5 MHz up, returns (freq, name) pairs.
     The screen is redrawn only between seeks: no I2C traffic during a seek (errata)."""
     set_frequency(i2c, 87.5, int_pin)
     stations = []
@@ -564,9 +633,112 @@ def scan_stations(i2c, oled, int_pin=None):
         found, freq, rssi = seek(i2c, up=True, wrap=False, int_pin=int_pin)
         if not found:  # SF/BL = 1 -> reached 108 MHz
             break
-        stations.append(freq)
-        drawScanScreen(oled, frame, freq, len(stations))
+        drawScanScreen(oled, frame, freq, len(stations) + 1)
+        # wait for the RDS station name, stations without RDS cost the full timeout
+        rds_reset()
+        start = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), start) < RDS_WAIT_MS:
+            if rds_update(i2c):
+                break
+            time.sleep_ms(20)
+        stations.append((freq, ps_name))
+        drawScanScreen(oled, frame, freq, len(stations), ps_name)
     return stations
+
+
+RDS_WAIT_MS = 2000  # how long the scan waits for each station's name
+
+PRESETS_FILE = "presets.json"
+STATIONS_FILE = "stations.json"  # result of the last AUTO HLEDANI
+PRESET_COUNT = 10
+
+
+def load_presets() -> list:
+    """List of PRESET_COUNT slots: [freq * 10, name] or None when empty."""
+    try:
+        with open(PRESETS_FILE) as f:
+            presets = json.load(f)
+        if isinstance(presets, list) and len(presets) == PRESET_COUNT:
+            return presets
+    except (OSError, ValueError):  # no file yet or a broken one
+        pass
+    return [None] * PRESET_COUNT
+
+
+def save_presets(presets):
+    with open(PRESETS_FILE, "w") as f:
+        json.dump(presets, f)
+
+
+def load_stations() -> list:
+    """[[freq, name], ...] from the last scan, [] when no scan was saved yet."""
+    try:
+        with open(STATIONS_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def save_stations(stations):
+    with open(STATIONS_FILE, "w") as f:
+        json.dump(stations, f)
+
+
+def station_items(stations):
+    """Menu rows like " 94.6 CRO RZ", ZPET at the end."""
+    return tuple(f"{f:>5.1f} {n}" for f, n in stations) + ("ZPET",)
+
+
+def preset_items(presets):
+    """Menu rows like the Lopaka design: "P1  CRO RZ       94.6"."""
+    return tuple(
+        f"P{i + 1:<2} {p[1]:<12}{p[0] / 10:>6.1f}" if p else f"P{i + 1:<2} ---"
+        for i, p in enumerate(presets)
+    ) + ("ZPET",)
+
+
+def preset_of(presets, freq10):
+    """Badge for the main screen, e.g. "P3", or "" when freq is not a preset."""
+    for i, p in enumerate(presets):
+        if p and p[0] == freq10:
+            return f"P{i + 1}"
+    return ""
+
+
+def wrap(s, n):
+    """Splits s into lines of at most n characters at spaces."""
+    lines = [""]
+    for w in s.split():
+        if lines[-1] and len(lines[-1]) + 1 + len(w) > n:
+            lines.append(w)
+        else:
+            lines[-1] = f"{lines[-1]} {w}".strip()
+    return lines
+
+
+def drawRdsScreen(oled: SH1106, freq: float = 87.5):
+
+    oled.fill(0)
+    # header_bg
+    oled.fill_rect(0, 0, 128, 10, 1)
+    u8text.text(oled, font_5x7, 2, 8, "RDS", 2)
+    u8text.text(oled, font_5x7, 77, 8, f"{freq:.1f} MHz", 2)
+
+    # station name
+    u8text.text(oled, font_profont12, 2, 22, ps_name or "---")
+
+    # radiotext, 3 lines of 25 characters
+    for i, line in enumerate(wrap(rt_text(), 25)[:3]):
+        u8text.text(oled, font_5x7, 2, 32 + i * 9, line)
+
+    # bottom_sep
+    oled.hline(0, 53, 128, 1)
+    u8text.text(oled, font_5x7, 2, 62, "PTY: " + PTY_NAMES[pty])
+    if ct:
+        s = "CT " + ct
+        u8text.text(oled, font_5x7, 126 - u8text.width(font_5x7, s), 62, s)
+
+    oled.show()
 
 
 def drawMenuScreen(
@@ -647,15 +819,20 @@ def main():
     mute_button = Button(ENC2_SW)  # pressing the volume encoder toggles mute
     muted = False
     menu_button = Button(ENC_SW)  # pressing the tuning encoder opens the menu
-    in_menu = False
+    # None = main screen, "menu", "stations" (scan result), "presets", "save", "rds"
+    mode = None
     lastSelected = 0
-    menu_items = MENU_ITEMS  # either the main menu or the list of found stations
+    menu_items = MENU_ITEMS
     menu_title = "MENU"
+    stations = load_stations()
+    presets = load_presets()
+    lastRdsVersion = -1
+    lastRdsDraw = 0
     enc2.set(value=3)  # start audible, like si4703_init.py
     set_volume(i2c, enc2.value())
     set_frequency(i2c, enc.value() / 10, int_pin)
     rssi = get_rssi(i2c)
-    drawMainScreen(oled, enc.value() / 10, enc2.value(), rssi)
+    drawMainScreen(oled, enc.value() / 10, enc2.value(), rssi, preset=preset_of(presets, enc.value()))
     last = enc.value()
     lastVolume = enc2.value()
     lastRssiRead = time.ticks_ms()
@@ -663,7 +840,21 @@ def main():
 
     try:
         while True:
-            if in_menu:
+            if mode == "rds":
+                # RDS INFO: live station data, a press goes back to the main screen
+                rds_update(i2c)
+                if rds_version != lastRdsVersion and time.ticks_diff(time.ticks_ms(), lastRdsDraw) > 300:
+                    lastRdsVersion = rds_version
+                    lastRdsDraw = time.ticks_ms()
+                    drawRdsScreen(oled, last / 10)
+                if menu_button.was_pressed():
+                    mode = None
+                    enc.set(min_val=875, max_val=1080, value=last)
+                    drawMainScreen(oled, last / 10, lastVolume, rssi, ps_name, muted, preset_of(presets, last))
+                time.sleep_ms(20)
+                continue
+
+            if mode is not None:
                 # in the menu the tuning encoder moves the selection instead of tuning
                 selected = enc.value()
                 if selected != lastSelected:
@@ -672,30 +863,57 @@ def main():
 
                 if menu_button.was_pressed():
                     item = menu_items[selected]
-                    if item == "AUTO HLEDANI":
-                        stations = scan_stations(i2c, oled, int_pin)
-                        print("Found:", stations)
-                        # station items look like "90.4 MHz", ZPET returns to the old frequency
-                        menu_items = tuple(f"{f:.1f} MHz" for f in stations) + ("ZPET",)
-                        menu_title = "STANICE"
+                    old_mode = mode
+                    tune = None  # frequency * 10 to tune to and leave the menu
+                    if item == "ZPET":
+                        tune = last  # retune: the scan left the chip on another frequency
+                    elif mode == "menu":
+                        if item == "AUTO HLEDANI":
+                            stations = scan_stations(i2c, oled, int_pin)
+                            print("Found:", stations)
+                            save_stations(stations)
+                            mode, menu_title = "stations", "STANICE"
+                            menu_items = station_items(stations)
+                        elif item == "NALEZENE STANICE":
+                            # the saved list from the last scan, no need to scan again
+                            mode, menu_title = "stations", "STANICE"
+                            menu_items = station_items(stations)
+                        elif item == "PREDVOLBY":
+                            mode, menu_title = "presets", "PREDVOLBY"
+                            menu_items = preset_items(presets)
+                        elif item == "ULOZIT PREDVOLBU":
+                            mode, menu_title = "save", "ULOZIT"
+                            menu_items = preset_items(presets)
+                        elif item == "RDS INFO":
+                            mode = "rds"
+                            lastRdsVersion = -1  # draw right away
+                    elif mode == "stations":
+                        tune = round(stations[selected][0] * 10)
+                    elif mode == "presets":
+                        if presets[selected]:  # empty slot: stay in the list
+                            tune = presets[selected][0]
+                    elif mode == "save":
+                        presets[selected] = [last, ps_name]
+                        save_presets(presets)
+                        print("Saved P%d:" % (selected + 1), presets[selected])
+                        tune = last
+
+                    if tune is not None:
+                        if tune != last or old_mode == "stations" or item == "ZPET":
+                            last = tune
+                            set_frequency(i2c, last / 10, int_pin)
+                            rds_reset()
+                            rssi = get_rssi(i2c)
+                        mode = None
+                        menu_items, menu_title = MENU_ITEMS, "MENU"
+                        # give the encoder back its frequency range
+                        enc.set(min_val=875, max_val=1080, value=last)
+                        drawMainScreen(oled, last / 10, lastVolume, rssi, ps_name, muted, preset_of(presets, last))
+                    elif mode != old_mode and mode != "rds":
+                        # opened a sub-list: the encoder now counts its rows
                         lastSelected = 0
                         enc.set(min_val=0, max_val=len(menu_items) - 1, value=0)
                         drawMenuScreen(oled, last / 10, 0, menu_items, menu_title)
-                    elif item == "ZPET" or item.endswith(" MHz"):
-                        if item.endswith(" MHz"):
-                            last = round(float(item[:-4]) * 10)
-                        # retune also on ZPET: the scan left the chip on another frequency
-                        set_frequency(i2c, last / 10, int_pin)
-                        rds_reset()
-                        rssi = get_rssi(i2c)
-                        in_menu = False
-                        menu_items = MENU_ITEMS
-                        menu_title = "MENU"
-                        # give the encoder back its frequency range
-                        enc.set(min_val=875, max_val=1080, value=last)
-                        drawMainScreen(oled, last / 10, lastVolume, rssi, ps_name, muted)
-                    else:
-                        print(item, "- not done yet")
 
                 time.sleep_ms(20)
                 continue
@@ -731,14 +949,14 @@ def main():
                 redraw = True
 
             if redraw:
-                drawMainScreen(oled, val / 10, volume, rssi, ps_name, muted)
+                drawMainScreen(oled, val / 10, volume, rssi, ps_name, muted, preset_of(presets, val))
 
             if menu_button.was_pressed():
-                in_menu = True
+                mode = "menu"
                 lastSelected = 0
                 # the tuning encoder now counts menu items, frequency stays in `last`
                 enc.set(min_val=0, max_val=len(MENU_ITEMS) - 1, value=0)
-                drawMenuScreen(oled, last / 10, 0)
+                drawMenuScreen(oled, last / 10, 0, MENU_ITEMS, "MENU")
 
             time.sleep_ms(20)
 
