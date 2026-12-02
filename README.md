@@ -63,7 +63,6 @@ Si4703, kabel sluchátek zároveň slouží jako anténa.
 DE2_FM_RADIO_5/
 ├── README.md                        
 ├── main.py                          
-├── fm_radio_pico_si4703_schema.png  
 ├── pic/                             
 │   ├── README.md
 │   ├── splash_screen_8x.png
@@ -71,24 +70,26 @@ DE2_FM_RADIO_5/
 │   ├── menu_screen_8x.png
 │   ├── presets_screen_8x.png
 │   └── rds_screen_8x.png
-└── test/                            
-    ├── OLED_test.py                 
-    ├── display_test.py              
-    ├── encoder_display.py           
-    ├── si4703_init.py               
-    ├── si4703_test_powerup.py       
-    ├── test_dual_enc.py             
-    └── test_dual_enc_longpress.py   
+├── test/                            
+│   ├── OLED_test.py                 
+│   ├── display_test.py              
+│   ├── encoder_display.py           
+│   ├── si4703_init.py               
+│   ├── si4703_test_powerup.py       
+│   ├── test_dual_enc.py             
+│   └── test_dual_enc_longpress.py
+└── lib/
+    ├── micropython-rotary-master/
+    │   └── ...    
+    └── si4703_driver.py
+   
 ```
 
 Knihovny ze sekce [Použité knihovny](#použité-knihovny) se nahrávají do `:lib/` na Pico.
 
 ## Schéma zapojení
 
-![Schéma zapojení](pic/schema.png)
-
-> **Pozor:** obrázek schématu zatím neodpovídá kódu. Platné zapojení je v tabulce níže
-> (OLED je SH1106 na I2C0 společně se Si4703, enkodéry na GP12–GP17). Schéma je potřeba překreslit.
+![Schéma zapojení](pic/fm_radio_pico_si4703_schema.png)
 
 | Pico W pin   | Signál                    | Připojeno k                      |
 | ------------ | ------------------------- | -------------------------------- |
