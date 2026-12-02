@@ -85,8 +85,6 @@ DE2_FM_RADIO_5/
    
 ```
 
-Knihovny ze sekce [Použité knihovny](#použité-knihovny) se nahrávají do `:lib/` na Pico.
-
 ## Schéma zapojení
 
 ![Schéma zapojení](pic/fm_radio_pico_si4703_schema.png)
