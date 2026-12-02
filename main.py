@@ -5,6 +5,7 @@ import font_5x7
 import font_profont12
 import font_profont29
 import u8text
+from gpio_devices import Button
 from machine import I2C, Pin
 from rotary import Rotary  # Rotary.RANGE_BOUNDED / RANGE_WRAP / RANGE_UNBOUNDED
 from rotary_irq_rp2 import RotaryIRQ  # rotary encoder (works on Pico and ESP32)
@@ -407,8 +408,34 @@ def rds_update(i2c):
     return True
 
 
+def set_mute(i2c, muted):
+    # POWERCFG bit 14 DMUTE: 0 = muted, 1 = sound on (inverted!)
+    read_regs(i2c)
+    if muted:
+        regs[POWERCFG] &= ~(1 << 14)
+    else:
+        regs[POWERCFG] |= 1 << 14
+    write_regs(i2c)
+
+
+MUTE_ICON = (
+    "...#.......",
+    "..##.#...#.",
+    "####..#.#..",
+    "####...#...",
+    "####..#.#..",
+    "..##.#...#.",
+    "...#.......",
+)
+
+
 def drawMainScreen(
-    oled: SH1106, freq: float = 87.5, volume: int = 4, rssi: int = 0, rds: str = ""
+    oled: SH1106,
+    freq: float = 87.5,
+    volume: int = 4,
+    rssi: int = 0,
+    rds: str = "",
+    muted: bool = False,
 ):
 
     oled.fill(0)
@@ -419,7 +446,13 @@ def drawMainScreen(
     u8text.text(oled, font_5x7, 19, 7, "STEREO")
 
     # volume
-    u8text.text(oled, font_5x7, 58, 7, f"VOL {volume}")
+    if muted:
+        for y, row in enumerate(MUTE_ICON):
+            for x, c in enumerate(row):
+                if c == "#":
+                    oled.pixel(58 + x, 1 + y, 1)
+    else:
+        u8text.text(oled, font_5x7, 58, 7, f"VOL {volume}")
 
     bars = rssi_bars(rssi)
     for i, (x, y, h) in enumerate(((110, 6, 2), (115, 4, 4), (120, 2, 6), (125, 0, 8))):
@@ -486,6 +519,102 @@ def drawMainScreen(
     oled.show()
 
 
+# menu items from the Lopaka design (menu_screen_u8g2.cpp), 5 fit on the screen
+MENU_ITEMS = (
+    "PREDVOLBY",
+    "ULOZIT PREDVOLBU",
+    "AUTO HLEDANI",
+    "RDS INFO",
+    "NASTAVENI",
+    "ZPET",
+)
+MENU_VISIBLE = 5
+
+
+def drawScanScreen(oled: SH1106, frame: int = 0, freq: float = 87.5, count: int = 0):
+
+    oled.fill(0)
+    # header_bg
+    oled.fill_rect(0, 0, 128, 10, 1)
+
+    # title
+    u8text.text(oled, font_5x7, 2, 8, "AUTO HLEDANI", 2)
+
+    # dots: three rings, the one at `frame` jumps up (loading animation)
+    for i in range(3):
+        y = 26 if i == frame % 3 else 30
+        oled.ellipse(52 + i * 12, y, 3, 3, 1)
+
+    # freq
+    u8text.text(oled, font_5x7, 44, 47, f"{freq:.1f} MHz")
+
+    # count
+    u8text.text(oled, font_5x7, 34, 59, f"NALEZENO: {count}")
+
+    oled.show()
+
+
+def scan_stations(i2c, oled, int_pin=None):
+    """Seeks through the whole band from 87.5 MHz up, returns the found frequencies.
+    The screen is redrawn only between seeks: no I2C traffic during a seek (errata)."""
+    set_frequency(i2c, 87.5, int_pin)
+    stations = []
+    drawScanScreen(oled, 0, 87.5, 0)
+    for frame in range(1, 61):  # safety limit, the band never has that many stations
+        found, freq, rssi = seek(i2c, up=True, wrap=False, int_pin=int_pin)
+        if not found:  # SF/BL = 1 -> reached 108 MHz
+            break
+        stations.append(freq)
+        drawScanScreen(oled, frame, freq, len(stations))
+    return stations
+
+
+def drawMenuScreen(
+    oled: SH1106,
+    freq: float = 87.5,
+    selected: int = 0,
+    items: tuple = MENU_ITEMS,
+    title: str = "MENU",
+):
+
+    oled.fill(0)
+    # header_bg
+    oled.fill_rect(0, 0, 128, 10, 1)
+
+    # title
+    u8text.text(oled, font_5x7, 2, 8, title, 2)
+
+    # freq
+    u8text.text(oled, font_5x7, 77, 8, f"{freq:.1f} MHz", 2)
+
+    # first visible item, the list scrolls when the selection goes below the 5th row
+    first = max(0, selected - MENU_VISIBLE + 1)
+
+    for row in range(min(MENU_VISIBLE, len(items))):
+        i = first + row
+        y = 11 + row * 10
+        if i == selected:
+            # sel_bg
+            oled.fill_rect(0, y, 122, 10, 1)
+            u8text.text(oled, font_5x7, 3, y + 8, items[i], 2)
+        else:
+            u8text.text(oled, font_5x7, 3, y + 8, items[i])
+
+    # scroll_track
+    oled.line(126, 12, 126, 63, 1)
+
+    # scroll_thumb (whole track when everything fits on the screen)
+    if len(items) > MENU_VISIBLE:
+        thumb_h = 52 * MENU_VISIBLE // len(items)
+        thumb_y = 12 + first * (52 - thumb_h) // (len(items) - MENU_VISIBLE)
+    else:
+        thumb_h = 52
+        thumb_y = 12
+    oled.fill_rect(125, thumb_y, 3, thumb_h, 1)
+
+    oled.show()
+
+
 def main():
     # Si4703 shares I2C0 with the OLED: its reset toggles SDA/SCL as GPIO, so it must run before the OLED is created
     i2c = hw_reset()
@@ -515,6 +644,13 @@ def main():
         max_val=15,
         range_mode=Rotary.RANGE_BOUNDED,
     )
+    mute_button = Button(ENC2_SW)  # pressing the volume encoder toggles mute
+    muted = False
+    menu_button = Button(ENC_SW)  # pressing the tuning encoder opens the menu
+    in_menu = False
+    lastSelected = 0
+    menu_items = MENU_ITEMS  # either the main menu or the list of found stations
+    menu_title = "MENU"
     enc2.set(value=3)  # start audible, like si4703_init.py
     set_volume(i2c, enc2.value())
     set_frequency(i2c, enc.value() / 10, int_pin)
@@ -527,6 +663,43 @@ def main():
 
     try:
         while True:
+            if in_menu:
+                # in the menu the tuning encoder moves the selection instead of tuning
+                selected = enc.value()
+                if selected != lastSelected:
+                    lastSelected = selected
+                    drawMenuScreen(oled, last / 10, selected, menu_items, menu_title)
+
+                if menu_button.was_pressed():
+                    item = menu_items[selected]
+                    if item == "AUTO HLEDANI":
+                        stations = scan_stations(i2c, oled, int_pin)
+                        print("Found:", stations)
+                        # station items look like "90.4 MHz", ZPET returns to the old frequency
+                        menu_items = tuple(f"{f:.1f} MHz" for f in stations) + ("ZPET",)
+                        menu_title = "STANICE"
+                        lastSelected = 0
+                        enc.set(min_val=0, max_val=len(menu_items) - 1, value=0)
+                        drawMenuScreen(oled, last / 10, 0, menu_items, menu_title)
+                    elif item == "ZPET" or item.endswith(" MHz"):
+                        if item.endswith(" MHz"):
+                            last = round(float(item[:-4]) * 10)
+                        # retune also on ZPET: the scan left the chip on another frequency
+                        set_frequency(i2c, last / 10, int_pin)
+                        rds_reset()
+                        rssi = get_rssi(i2c)
+                        in_menu = False
+                        menu_items = MENU_ITEMS
+                        menu_title = "MENU"
+                        # give the encoder back its frequency range
+                        enc.set(min_val=875, max_val=1080, value=last)
+                        drawMainScreen(oled, last / 10, lastVolume, rssi, ps_name, muted)
+                    else:
+                        print(item, "- not done yet")
+
+                time.sleep_ms(20)
+                continue
+
             val = enc.value()
             volume = enc2.value()
             redraw = False
@@ -541,6 +714,11 @@ def main():
                 lastVolume = volume
                 redraw = True
 
+            if mute_button.was_pressed():
+                muted = not muted
+                set_mute(i2c, muted)
+                redraw = True
+
             if time.ticks_diff(time.ticks_ms(), lastRssiRead) > 500:
                 lastRssiRead = time.ticks_ms()
                 newRssi = get_rssi(i2c)
@@ -553,7 +731,14 @@ def main():
                 redraw = True
 
             if redraw:
-                drawMainScreen(oled, val / 10, volume, rssi, ps_name)
+                drawMainScreen(oled, val / 10, volume, rssi, ps_name, muted)
+
+            if menu_button.was_pressed():
+                in_menu = True
+                lastSelected = 0
+                # the tuning encoder now counts menu items, frequency stays in `last`
+                enc.set(min_val=0, max_val=len(MENU_ITEMS) - 1, value=0)
+                drawMenuScreen(oled, last / 10, 0)
 
             time.sleep_ms(20)
 
