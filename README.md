@@ -110,8 +110,8 @@ I2C adresy: OLED SH1106 `0x3C`, Si4703 `0x10` – sdílí jednu sběrnici.
 
 | Ks  | Součástka                                   | Poznámka                  | Resources |
 | --- | ------------------------------------------- | ------------------------- |-----------| 
-| 1   | Raspberry Pi Pico W                         | MCU RP2040, MicroPython   |[RPi Pico W](https://pip-assets.raspberrypi.com/categories/686-raspberry-pi-pico-w/documents/RP-008312-DS-2-pico-w-datasheet.pdf), [RP2040](https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-1-rp2040-datasheet.pdf)|
-| 1   | Modul FM tuneru Si4703 (breakout)           | I2C, výstup na 3,5mm jack |[Si4703](https://cdn.sparkfun.com/assets/f/0/9/0/1/Si4702-03-C19-1.pdf),[Si4730 AN230](https://cdn.sparkfun.com/datasheets/BreakoutBoards/AN230.pdf)|
+| 1   | Raspberry Pi Pico W                         | MCU RP2040, MicroPython   |[RPi Pico W](https://pip-assets.raspberrypi.com/categories/686-raspberry-pi-pico-w/documents/RP-008312-DS-2-pico-w-datasheet.pdf)  [RP2040](https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-1-rp2040-datasheet.pdf)|
+| 1   | Modul FM tuneru Si4703 (breakout)           | I2C, výstup na 3,5mm jack |[Si4703](https://cdn.sparkfun.com/assets/f/0/9/0/1/Si4702-03-C19-1.pdf)  [Si4730 AN230](https://cdn.sparkfun.com/datasheets/BreakoutBoards/AN230.pdf)|
 | 1   | OLED displej 1,3" 128×64, řadič SH1106, I2C | adresa 0x3C               |           |
 | 2   | Rotační enkodér KY-040 s tlačítkem          | ladění, hlasitost         |[KY-040](https://www.handsontec.com/dataspecs/module/Rotary%20Encoder.pdf)|
 | 1   | Sluchátka s 3,5mm jackem                    | kabel slouží jako anténa  |           |
