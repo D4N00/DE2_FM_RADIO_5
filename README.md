@@ -93,8 +93,8 @@ DE2_FM_RADIO_5/
 | ------------ | ------------------------- | -------------------------------- |
 | GP4 (6)      | I2C0 SDA                  | OLED SDA, Si4703 SDIO            |
 | GP5 (7)      | I2C0 SCL                  | OLED SCL, Si4703 SCLK            |
-| GP6 (9)      | RST                       | Si4703 RST                       |
-| GP7 (10)     | GPIO2 (přerušení STC/RDS) | Si4703 GPIO2                     |
+| GP2 (4)      | RST                       | Si4703 RST                       |
+| GP3 (5)      | GPIO2 (přerušení STC/RDS) | Si4703 GPIO2                     |
 | GP12 (16)    | SW                        | Enkodér 1 (ladění) – tlačítko    |
 | GP13 (17)    | DT                        | Enkodér 1 (ladění)               |
 | GP14 (19)    | CLK                       | Enkodér 1 (ladění)               |
