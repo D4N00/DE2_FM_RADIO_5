@@ -17,7 +17,7 @@ FM radio receiver with digital tuning. Project for DE2 course
 | Displej (Nokia SPI / 4-digit)                        | 1,3" OLED SH1106 128×64 přes I2C – větší rozlišení umožní zobrazit i RDS, RSSI a předvolby |
 | Ladění enkodérem + zobrazení frekvence               | enkodér 1, hlavní obrazovka FM se stupnicí                                                 |
 | Audio do sluchátek / aktivního zesilovače, ne z GPIO | výstup z 3,5mm jacku modulu Si4703 do sluchátek, Pico audio nevede                         |
-| Rozšíření: předvolby                                 | P1–P9 uložené ve flash                                                                     |
+| Rozšíření: předvolby                                 | P1–P10 uložené ve flash                                                                     |
 | Rozšíření: výběr stanice tlačítkem                   | stisk enkodéru 1 přepíná předvolby, dlouhý stisk = seek                                    |
 | Rozšíření: RDS text                                  | Si4703 RDS podporuje – název stanice (PS) a radiotext                                      |
 
