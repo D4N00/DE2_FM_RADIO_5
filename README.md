@@ -55,7 +55,7 @@ Video je simulace: obrazovky kreslí skutečný kód z `main.py` spuštěný na 
 
 
 ## Programový diagram
-![Programový diagram](pic/fm_radio_main-1 Třídy.drawio.png)
+![Programový diagram](pic/diagram_prog.png)
 
 ## Členové týmu a role
 
