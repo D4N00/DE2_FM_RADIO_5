@@ -48,6 +48,13 @@ Si4703, kabel sluchátek zároveň slouží jako anténa.
 | ------------------------------ | -------------------------- |
 | ![](pic/presets_screen_8x.png) | ![](pic/rds_screen_8x.png) |
 
+## Ukázka ovládání
+
+[**fm_radio_demo.mp4**](video/fm_radio_demo.mp4) – ladění, hlasitost, mute, seek dlouhým stiskem, menu, auto hledání, předvolby, RDS INFO a AUTORI.
+Video je simulace: obrazovky kreslí skutečný kód z `main.py` spuštěný na PC, stanice a RDS data jsou vymyšlená.
+
+Diagramy kódu (třídy a stavy obrazovek): [`diagrams/class.html`](diagrams/class.html), [`diagrams/state.html`](diagrams/state.html), verze v TikZ v [`diagrams/diagrams.pdf`](diagrams/diagrams.pdf).
+
 ## Členové týmu a role
 
 | Člen            | Role   |
@@ -63,6 +70,13 @@ Si4703, kabel sluchátek zároveň slouží jako anténa.
 DE2_FM_RADIO_5/
 ├── README.md                        
 ├── main.py                          
+├── diagrams/
+│   ├── class.html                   diagram tříd (UML)
+│   ├── state.html                   stavy obrazovek
+│   ├── diagrams.tex                 totéž v TikZ
+│   └── diagrams.pdf
+├── video/
+│   └── fm_radio_demo.mp4            simulace ovládání
 ├── pic/                             
 │   ├── README.md
 │   ├── splash_screen_8x.png
@@ -81,7 +95,8 @@ DE2_FM_RADIO_5/
 └── lib/
     ├── micropython-rotary-master/
     │   └── ...    
-    └── si4703_driver.py
+    ├── si4703_driver.py
+    └── splash_bitmap.py             obrázek obrazovky AUTORI
    
 ```
 
