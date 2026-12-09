@@ -108,7 +108,7 @@ I2C adresy: OLED SH1106 `0x3C`, Si4703 `0x10` – sdílí jednu sběrnici.
 
 ## Skutečné zapojí
 
-![Skutečné zapojení](pic/skutecne_zapojeni_git.jpg)
+![Skutečné zapojení](pic/skutecne_zapojen_giti.jpg)
 
 ## BOM (seznam součástek)
 
