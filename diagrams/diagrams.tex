@@ -1,0 +1,100 @@
+% Diagrams of pico/main.py in TikZ: page 1 = classes (UML), page 2 = screen state machine.
+% Build: pdflatex diagrams.tex
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usetikzlibrary{shapes.multipart,arrows.meta,positioning,calc}
+
+\definecolor{ink}{HTML}{2D3142}
+\definecolor{muted}{HTML}{4F5D75}
+\definecolor{accent}{HTML}{BF4520}
+
+\tikzset{
+  every node/.style={font=\sffamily\small, text=ink},
+  cls/.style={rectangle split, rectangle split parts=3, draw=ink, rounded corners=3pt,
+              fill=white, text width=5.6cm, inner xsep=7pt, inner ysep=5pt, align=left,
+              rectangle split part fill={white,white,white}},
+  focal/.style={draw=accent, fill=accent!6, rectangle split part fill={accent!14,accent!6,accent!6}},
+  rel/.style={draw=muted, line width=.6pt},
+  lab/.style={font=\ttfamily\scriptsize, text=muted, fill=white, inner sep=1pt},
+  mult/.style={font=\ttfamily\scriptsize, fill=white, inner sep=1pt},
+  st/.style={rectangle, rounded corners=4pt, draw=ink, fill=white, minimum width=3.4cm,
+             minimum height=2.2cm, align=center, inner sep=4pt},
+  sfocal/.style={draw=accent, fill=accent!8},
+  tr/.style={-{Stealth[length=5pt]}, draw=muted, line width=.7pt, rounded corners=5pt},
+}
+
+% a class: \class{id}{(position)}{style}{Name}{attributes}{operations}
+\newcommand{\class}[6]{%
+  \node[cls,#3] (#1) at #2 {%
+    {\sffamily\bfseries\small #4}%
+    \nodepart{second}{\ttfamily\scriptsize #5}%
+    \nodepart{third}{\ttfamily\scriptsize #6}};}
+
+\begin{document}
+
+% ============================ page 1: classes ============================
+\begin{tikzpicture}
+  \class{app}{(0,0)}{focal}{FmRadioApp}
+    {+ mode: str\\- freq10: int\\- volume: int\\- muted: bool}
+    {+ run()\\+ step\_main()\\+ step\_menu()\\+ menu\_choice(item)\\+ scan()}
+  \class{scr}{(-9,1.1)}{}{Screens}{}
+    {+ main(freq, volume, rssi, \ldots)\\+ menu(freq, selected, items, title)\\+ scan(frame, freq, count)\\+ rds(freq, rds)\\+ authors()}
+  \class{pre}{(9,1.5)}{}{Presets}
+    {+ slots: list}
+    {+ save(i, freq10, name)\\+ items()\\+ badge(freq10)}
+  \class{sta}{(9,-2.2)}{}{StationList}
+    {+ stations: list}
+    {+ replace(stations)\\+ items()}
+  \class{si}{(0,-6.8)}{}{Si4703}{}
+    {+ set\_frequency(mhz)\\+ seek(up, wrap)\\+ rds\_update()\\+ set\_volume(v)\\+ get\_rssi()}
+  \class{rds}{(9,-6.8)}{}{Rds}
+    {+ ps\_name: str\\+ pty: int\\+ ct: str}
+    {+ decode(b, c, d)\\+ rt\_text()}
+
+  % composition (filled diamond) / aggregation (hollow diamond): drawn from the owner, the diamond sits on the owner
+  \draw[rel,{Diamond[length=9pt,width=6pt,open]}-] (app.west) -- node[mult,pos=.12,above=2pt]{1} node[mult,pos=.88,above=2pt]{1} (scr.east |- app.west);
+  \draw[rel,{Diamond[length=9pt,width=6pt,open]}-] (app.south) -- node[mult,pos=.15,right=3pt]{1} node[mult,pos=.85,right=3pt]{1} (si.north);
+  \draw[rel,{Diamond[length=9pt,width=6pt]}-] (app.east |- pre.west) -- node[mult,pos=.12,above=2pt]{1} node[mult,pos=.88,above=2pt]{1} (pre.west);
+  \draw[rel,{Diamond[length=9pt,width=6pt]}-] (app.east |- sta.west) -- node[mult,pos=.12,above=2pt]{1} node[mult,pos=.88,above=2pt]{1} (sta.west);
+  \draw[rel,{Diamond[length=9pt,width=6pt]}-] (si.east |- rds.west) -- node[mult,pos=.12,above=2pt]{1} node[mult,pos=.88,above=2pt]{1} (rds.west);
+  % dependency: Screens reads Rds to draw RDS INFO
+  \draw[rel,dashed,-{Straight Barb[length=5pt,width=6pt]}, rounded corners=6pt]
+       (scr.south) |- node[lab,pos=.75,above=3pt]{KRESLI} ([yshift=-1.6cm]rds.south) -| (rds.south);
+
+  % legend
+  \node[font=\ttfamily\scriptsize,text=muted,anchor=west] at (-12.4,-11.6) {LEGEND\ \ \textbullet\ \ vypln\'en\'y kosoctverec = vlastn\'i (composition), pr\'azdn\'y = dostane (aggregation), \'carkovan\'a \v s\'ipka = pou\v z\'iv\'a (dependency)};
+\end{tikzpicture}
+
+% ============================ page 2: states ============================
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[st] (main) at (0,0) {\textbf{MAIN}\\[-1pt]{\ttfamily\scriptsize frekvence \textperiodcentered{} stupnice \textperiodcentered{} RDS}};
+  \node[st,sfocal] (menu) at (7,0) {\textbf{MENU}\\[-1pt]{\ttfamily\scriptsize mode = "menu"}};
+  \node[st] (stations) at (15,5.2) {\textbf{STATIONS}\\[-1pt]{\ttfamily\scriptsize seznam stanic}};
+  \node[st] (presets)  at (15,2.6) {\textbf{PRESETS}\\[-1pt]{\ttfamily\scriptsize 10 slot\r{u}}};
+  \node[st] (save)     at (15,0)   {\textbf{SAVE}\\[-1pt]{\ttfamily\scriptsize v\'yb\v{e}r slotu}};
+  \node[st] (rdss)     at (15,-2.6){\textbf{RDS}\\[-1pt]{\ttfamily\scriptsize n\'azev \textperiodcentered{} radiotext \textperiodcentered{} PTY \textperiodcentered{} CT}};
+  \node[st] (auth)     at (15,-5.2){\textbf{AUTHORS}\\[-1pt]{\ttfamily\scriptsize \'uvodn\'i obrazovka}};
+
+  \fill[ink] (-3.6,0) circle (.14);
+  \draw[tr] (-3.45,0) -- (main.west);
+
+  % MAIN <-> MENU
+  \draw[tr,accent,draw=accent] ($(main.east)+(0,.45)$) -- node[lab,above=2pt]{KR\'ATK\'Y STISK} ($(menu.west)+(0,.45)$);
+  \draw[tr] ($(menu.west)+(0,-.45)$) -- node[lab,below=2pt]{ZPET} ($(main.east)+(0,-.45)$);
+  % long press = seek (self loop)
+  \draw[tr,dashed] ($(main.north)+(-.8,0)$) to[out=90,in=90,looseness=2.4] node[lab,above=1pt]{PODR\v Zen\'i $>$ 1 s \textperiodcentered{} SEEK} ($(main.north)+(.8,0)$);
+
+  % MENU -> screens, orthogonal fan
+  \draw[tr] (menu.east) -- node[lab,pos=.5,above=2pt]{ULOZIT} (save.west);  % same height: straight, no elbow
+  \foreach \t/\dy/\x/\txt in {stations/.9/9.5/AUTO HLEDANI, presets/.45/10.3/PREDVOLBY, rdss/-.45/10.3/RDS INFO, auth/-.9/9.5/AUTORI}{
+    \draw[tr] ($(menu.east)+(0,\dy)$) -| (\x,0 |- \t.west) -- node[lab,pos=.5,above=2pt]{\txt} (\t.west);
+  }
+
+  \node[font=\itshape\small,text=muted,anchor=west,text width=24cm] at (-3.6,-7.6)
+    {Z pěti stavů vpravo vede jedna šipka zpět na MAIN: stisk enkodéru 1 (ve STATIONS a PRESETS nejdřív naladí vybranou položku).\\
+     Hlasitost a mute (enkodér 2) fungují v každém stavu. Stisk během AUTO HLEDANI hledání přeruší a vrátí do MENU.};
+\end{tikzpicture}
+
+\end{document}
