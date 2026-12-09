@@ -55,7 +55,7 @@ Si4703, kabel sluchátek zároveň slouží jako anténa.
 | Richard Vaško   | SI4703 drivers |
 | Václav Vojtovič | UI     |
 | Daniel Viskup   | HW, test FW |
-| Vít Uhlíř       | test Display |
+| Vít Uhlíř       | test Display, poster |
 
 ## Struktura repozitáře
 
@@ -105,6 +105,10 @@ DE2_FM_RADIO_5/
 | GND (38)     | GND                       | GND všech modulů                 |
 
 I2C adresy: OLED SH1106 `0x3C`, Si4703 `0x10` – sdílí jednu sběrnici.
+
+## Skutečné zapojí
+
+![Skutečné zapojení](skutecne_zapojeni.jpg)
 
 ## BOM (seznam součástek)
 
