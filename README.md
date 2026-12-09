@@ -53,7 +53,9 @@ Si4703, kabel sluchátek zároveň slouží jako anténa.
 [**fm_radio_demo.mp4**](video/fm_radio_demo.mp4) – ladění, hlasitost, mute, seek dlouhým stiskem, menu, auto hledání, předvolby, RDS INFO a AUTORI.
 Video je simulace: obrazovky kreslí skutečný kód z `main.py` spuštěný na PC, stanice a RDS data jsou vymyšlená.
 
-Diagramy kódu (třídy a stavy obrazovek): [`diagrams/class.html`](diagrams/class.html), [`diagrams/state.html`](diagrams/state.html), verze v TikZ v [`diagrams/diagrams.pdf`](diagrams/diagrams.pdf).
+
+## Programový diagram
+![Programový diagram](pic/fm_radio_main-1 Třídy.drawio.png)
 
 ## Členové týmu a role
 
