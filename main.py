@@ -4,6 +4,8 @@ import time
 import font_5x7
 import font_profont12
 import font_profont29
+import framebuf
+import splash_bitmap
 import u8text
 from gpio_devices import Button
 from rotary import Rotary  # Rotary.RANGE_BOUNDED / RANGE_WRAP / RANGE_UNBOUNDED
@@ -132,7 +134,7 @@ class Screens:
     )
 
     def __init__(self, i2c):
-        self.oled = SH1106_I2C(128, 64, i2c, addr=OLED_ADDR)
+        self.oled = SH1106_I2C(128, 64, i2c, addr=OLED_ADDR, rotate=180)  # display is mounted upside down
 
     @classmethod
     def rssi_bars(cls, rssi):
@@ -146,23 +148,25 @@ class Screens:
         if freq is not None:
             u8text.text(oled, font_5x7, 77, 8, f"{freq:.1f} MHz", 2)
 
-    def main(self, freq, volume, rssi, rds="", muted=False, preset=""):
+    def main(self, freq, volume, rssi, rds="", muted=False, preset="", stereo=False):
         oled = self.oled
         oled.fill(0)
         # preset badge, only when tuned to a saved preset
         if preset:
             oled.fill_rect(0, 0, u8text.width(font_5x7, preset) + 4, 9, 1)
             u8text.text(oled, font_5x7, 2, 7, preset, 2)
-        u8text.text(oled, font_5x7, 19, 7, "STEREO")
+        u8text.text(oled, font_5x7, 19, 7, "STEREO" if stereo else "MONO")
 
-        # volume or the mute icon
-        if muted:
+        # volume; the mute icon replaces "VOL" when muted or at volume 0, the number stays visible
+        vol_x = 58 + u8text.width(font_5x7, "VOL ")  # the number stays at the same x in both variants
+        if muted or volume == 0:
             for y, row in enumerate(self.MUTE_ICON):
                 for x, c in enumerate(row):
                     if c == "#":
                         oled.pixel(58 + x, 1 + y, 1)
         else:
-            u8text.text(oled, font_5x7, 58, 7, f"VOL {volume}")
+            u8text.text(oled, font_5x7, 58, 7, "VOL")
+        u8text.text(oled, font_5x7, vol_x, 7, str(volume))
 
         # signal bars, inactive ones are stub lines
         bars = self.rssi_bars(rssi)
@@ -251,6 +255,14 @@ class Screens:
             u8text.text(oled, font_5x7, 126 - u8text.width(font_5x7, s), 62, s)
         oled.show()
 
+    def authors(self):
+        """AUTORI: the splash screen bitmap (pic/splash_screen_8x.png)."""
+        img = framebuf.FrameBuffer(
+            bytearray(splash_bitmap.DATA), splash_bitmap.WIDTH, splash_bitmap.HEIGHT, framebuf.MONO_HLSB
+        )
+        self.oled.blit(img, 0, 0)
+        self.oled.show()
+
     def off(self):
         self.oled.fill(0)
         self.oled.show()
@@ -268,11 +280,13 @@ class FmRadioApp:
         "AUTO HLEDANI",
         "NALEZENE STANICE",
         "RDS INFO",
+        "AUTORI",
         "ZPET",
     )
     RDS_WAIT_MS = 2000  # how long the scan waits for each station's name
+    LONG_PRESS_MS = 1000  # holding encoder 1 longer than this = seek (README)
 
-    # modes: None = main screen, "menu", "stations", "presets", "save", "rds"
+    # modes: None = main screen, "menu", "stations", "presets", "save", "rds", "authors"
 
     def __init__(self, radio: Si4703, screens: Screens):
         self.radio = radio
@@ -296,13 +310,15 @@ class FmRadioApp:
             max_val=15,
             range_mode=Rotary.RANGE_BOUNDED,
         )
-        self.menu_button = Button(ENC_SW)  # pressing the tuning encoder opens the menu
+        self.menu_button = Button(ENC_SW)  # short press = menu, long press = seek
+        self.press_start = None  # ticks_ms when encoder 1 was pressed on the main screen
         self.mute_button = Button(ENC2_SW)  # pressing the volume encoder toggles mute
 
         self.freq10 = FREQ_MIN  # tuned frequency * 10
         self.volume = 3  # start audible
         self.muted = False
         self.rssi = 0
+        self.stereo = False
         self.last_rssi_read = 0
 
         self.mode = None
@@ -315,10 +331,18 @@ class FmRadioApp:
     # ---------------------------------------------------------------
     #  Radio helpers
     # ---------------------------------------------------------------
+    def read_signal(self):
+        """Updates RSSI and the stereo flag, True when the screen should change."""
+        rssi = self.radio.get_rssi()  # reads all registers, STATUSRSSI bit 8 = ST (stereo)
+        stereo = bool(self.radio.regs[Si4703.STATUSRSSI] & (1 << 8))
+        changed = stereo != self.stereo or Screens.rssi_bars(rssi) != Screens.rssi_bars(self.rssi)
+        self.rssi, self.stereo = rssi, stereo
+        return changed
+
     def tune(self, freq10):
         self.freq10 = freq10
         self.radio.set_frequency(freq10 / 10)  # also resets the RDS data
-        self.rssi = self.radio.get_rssi()
+        self.read_signal()
 
     def draw_main(self):
         self.screens.main(
@@ -328,20 +352,38 @@ class FmRadioApp:
             self.radio.rds.ps_name,
             self.muted,
             self.presets.badge(self.freq10),
+            self.stereo,
         )
 
     def draw_menu(self):
         self.screens.menu(self.freq10 / 10, self.selected, self.menu_items, self.menu_title)
 
+    def seek(self):
+        """Long press: seek up to the next station (wraps around the band)."""
+        self.screens.main(self.freq10 / 10, self.volume, self.rssi, "HLEDAM...", self.muted, stereo=self.stereo)
+        found, freq, _ = self.radio.seek(up=True, wrap=True)
+        self.freq10 = round(freq * 10)
+        # move the encoder too, otherwise the next step would tune back
+        self.tune_enc.set(value=self.freq10)
+        self.read_signal()
+        if not found:
+            print("Seek: no station found")
+        self.draw_main()
+
     def scan(self):
-        """Seeks through the whole band from 87.5 MHz up, returns [freq, name] pairs.
+        """Seeks through the whole band from 87.5 MHz up, returns [freq, name] pairs,
+        or None when cancelled by pressing encoder 1 (checked between seeks, a seek in progress
+        has to finish first).
         The screen is redrawn only between seeks: no I2C traffic during a seek (errata)."""
         radio = self.radio
         radio.set_frequency(87.5)
         stations = []
+        self.menu_button.was_pressed()  # drop the press that started the scan
         self.screens.scan(0, 87.5, 0)
         for frame in range(1, 61):  # safety limit, the band never has that many stations
             found, freq, _ = radio.seek(up=True, wrap=False)
+            if self.menu_button.was_pressed():
+                return None
             if not found:  # SF/BL = 1 -> reached 108 MHz
                 break
             self.screens.scan(frame, freq, len(stations) + 1)
@@ -350,6 +392,8 @@ class FmRadioApp:
             while time.ticks_diff(time.ticks_ms(), start) < self.RDS_WAIT_MS:
                 if radio.rds_update():
                     break
+                if self.menu_button.was_pressed():
+                    return None
                 time.sleep_ms(20)
             stations.append([freq, radio.rds.ps_name])
             self.screens.scan(frame, freq, len(stations), radio.rds.ps_name)
@@ -364,7 +408,8 @@ class FmRadioApp:
         self.menu_title = title
         self.menu_items = items
         self.selected = 0
-        self.tune_enc.set(min_val=0, max_val=len(items) - 1, value=0)
+        # lists scroll around: after the last row comes the first one and back
+        self.tune_enc.set(min_val=0, max_val=len(items) - 1, value=0, range_mode=Rotary.RANGE_WRAP)
         self.draw_menu()
 
     def leave_menu(self, freq10=None):
@@ -373,36 +418,36 @@ class FmRadioApp:
             self.tune(freq10)
         self.mode = None
         # give the encoder back its frequency range
-        self.tune_enc.set(min_val=FREQ_MIN, max_val=FREQ_MAX, value=self.freq10)
+        self.tune_enc.set(min_val=FREQ_MIN, max_val=FREQ_MAX, value=self.freq10, range_mode=Rotary.RANGE_BOUNDED)
         self.draw_main()
 
     # ---------------------------------------------------------------
     #  One loop step per mode
     # ---------------------------------------------------------------
-    def step_main(self):
-        redraw = False
+    def step_volume(self):
+        """Volume encoder and mute button, work on every screen. True when something changed."""
+        changed = False
+        volume = self.volume_enc.value()
+        if volume != self.volume:
+            self.volume = volume
+            self.radio.set_volume(volume)
+            changed = True
+        if self.mute_button.was_pressed():
+            self.muted = not self.muted
+            self.radio.set_mute(self.muted)
+            changed = True
+        return changed
+
+    def step_main(self, redraw=False):
         freq10 = self.tune_enc.value()
         if freq10 != self.freq10:
             self.tune(freq10)
             redraw = True
 
-        volume = self.volume_enc.value()
-        if volume != self.volume:
-            self.volume = volume
-            self.radio.set_volume(volume)
-            redraw = True
-
-        if self.mute_button.was_pressed():
-            self.muted = not self.muted
-            self.radio.set_mute(self.muted)
-            redraw = True
-
         if time.ticks_diff(time.ticks_ms(), self.last_rssi_read) > 500:
             self.last_rssi_read = time.ticks_ms()
-            rssi = self.radio.get_rssi()
-            if Screens.rssi_bars(rssi) != Screens.rssi_bars(self.rssi):
+            if self.read_signal():
                 redraw = True
-            self.rssi = rssi
 
         if self.radio.rds_update():
             print("RDS:", self.radio.rds.ps_name)
@@ -411,8 +456,17 @@ class FmRadioApp:
         if redraw:
             self.draw_main()
 
+        # encoder 1 button: the action is decided by how long it is held
         if self.menu_button.was_pressed():
-            self.open_list("menu", "MENU", self.MENU_ITEMS)
+            self.press_start = time.ticks_ms()
+        if self.press_start is not None:
+            if self.menu_button.is_pressed():
+                if time.ticks_diff(time.ticks_ms(), self.press_start) > self.LONG_PRESS_MS:
+                    self.press_start = None  # fire once, the release is then ignored
+                    self.seek()
+            else:  # released before LONG_PRESS_MS -> short press
+                self.press_start = None
+                self.open_list("menu", "MENU", self.MENU_ITEMS)
 
     def step_rds(self):
         """RDS INFO: live station data, a press goes back to the main screen."""
@@ -454,6 +508,11 @@ class FmRadioApp:
     def menu_choice(self, item):
         if item == "AUTO HLEDANI":
             stations = self.scan()
+            if stations is None:  # cancelled: back to the menu, the chip is left on another frequency
+                print("Scan cancelled")
+                self.tune(self.freq10)
+                self.draw_menu()
+                return
             print("Found:", stations)
             self.station_list.replace(stations)
             self.open_list("stations", "STANICE", self.station_list.items())
@@ -464,6 +523,9 @@ class FmRadioApp:
             self.open_list("presets", "PREDVOLBY", self.presets.items())
         elif item == "ULOZIT PREDVOLBU":
             self.open_list("save", "ULOZIT", self.presets.items())
+        elif item == "AUTORI":
+            self.mode = "authors"
+            self.screens.authors()
         elif item == "RDS INFO":
             self.mode = "rds"
             self.last_rds_version = -1  # draw right away
@@ -476,10 +538,14 @@ class FmRadioApp:
         self.draw_main()
         print("Press Ctrl+C to stop.")
         while True:
+            volume_changed = self.step_volume()
             if self.mode is None:
-                self.step_main()
+                self.step_main(volume_changed)
             elif self.mode == "rds":
                 self.step_rds()
+            elif self.mode == "authors":
+                if self.menu_button.was_pressed():  # any press goes back
+                    self.leave_menu()
             else:
                 self.step_menu()
             time.sleep_ms(20)
